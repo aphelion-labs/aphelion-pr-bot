@@ -1,0 +1,26 @@
+# Weekly, grouped updates, as in aphelion-labs/aphelion. Commit prefixes make each
+# pull request title a valid Conventional Commit.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+    labels: ["type:deps"]
+    groups:
+      go-modules:
+        patterns:
+          - "*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    labels: ["type:ci"]
+    groups:
+      actions:
+        patterns:
+          - "*"

@@ -1,0 +1,72 @@
+# Every local check, repeated after a push (ADR 0012).
+#
+# Actions are pinned to the commit of an exact release tag (tag in the trailing
+# comment) so Dependabot can bump them and nothing floats.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# One run per ref; a newer push cancels the older run on the same ref.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # shellcheck 0.11.0 via its PyPI wrapper, the pin of aphelion-labs/aphelion. The
+  # Go and golangci-lint pins live in go.mod and the Makefile.
+  SHELLCHECK_PY_VERSION: 0.11.0.1
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make build
+      - run: make vet
+      - run: make test
+      # Coverage is informational only; no threshold is enforced (issue 1).
+      - name: coverage (informational)
+        run: |
+          total=$(go tool cover -func=coverage.out | awk '$1 == "total:" { print $NF }')
+          echo "coverage: ${total:-none}"
+          echo "Coverage (informational, no threshold): ${total:-none}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.out
+          if-no-files-found: error
+
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make lint
+      - run: make fmt-check
+
+  shell:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: shellcheck
+        run: |
+          git ls-files -z -- '*.sh' '*.bash' '.githooks/*' \
+            | xargs -0 -r pipx run --spec "shellcheck-py==${SHELLCHECK_PY_VERSION}" shellcheck
+      - run: make check-file-length
