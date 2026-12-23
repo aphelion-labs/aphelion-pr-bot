@@ -1,0 +1,188 @@
+[
+  {
+    "ghsa_id": "GHSA-3p87-cmgv-85j2",
+    "cve_id": null,
+    "url": "https://api.github.com/repos/anthropics/claude-code-action/security-advisories/GHSA-3p87-cmgv-85j2",
+    "html_url": "https://github.com/anthropics/claude-code-action/security/advisories/GHSA-3p87-cmgv-85j2",
+    "summary": "Claude Code Action untrusted content handling: multiple issues",
+    "description": "Multiple issues in Claude Code Action's handling of untrusted content were addressed with additional restrictions. An attacker without write access to the repository may be able to run commands in a workflow's job or access its credentials. If an affected version ran on content from someone you don't trust, consider rotating the secrets your workflows use. Workflows on @beta or @v0 should move to @v1 (see docs/migration-guide.md), because those tags don't have these fixes.",
+    "severity": "high",
+    "author": null,
+    "publisher": {
+      "login": "seanyeoh-ant",
+      "id": 292248258,
+      "node_id": "U_kgDOEWtawg",
+      "avatar_url": "https://avatars.githubusercontent.com/u/292248258?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/seanyeoh-ant",
+      "html_url": "https://github.com/seanyeoh-ant",
+      "followers_url": "https://api.github.com/users/seanyeoh-ant/followers",
+      "following_url": "https://api.github.com/users/seanyeoh-ant/following{/other_user}",
+      "gists_url": "https://api.github.com/users/seanyeoh-ant/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/seanyeoh-ant/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/seanyeoh-ant/subscriptions",
+      "organizations_url": "https://api.github.com/users/seanyeoh-ant/orgs",
+      "repos_url": "https://api.github.com/users/seanyeoh-ant/repos",
+      "events_url": "https://api.github.com/users/seanyeoh-ant/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/seanyeoh-ant/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "identifiers": [
+      {
+        "value": "GHSA-3p87-cmgv-85j2",
+        "type": "GHSA"
+      }
+    ],
+    "state": "published",
+    "created_at": null,
+    "updated_at": "2026-12-16T20:08:43Z",
+    "published_at": "2026-12-16T20:08:43Z",
+    "closed_at": null,
+    "withdrawn_at": null,
+    "submission": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "actions",
+          "name": "anthropics/claude-code-action"
+        },
+        "vulnerable_version_range": "< 1.0.298",
+        "patched_versions": "1.0.298",
+        "vulnerable_functions": [
+
+        ]
+      }
+    ],
+    "cvss_severities": {
+      "cvss_v3": {
+        "vector_string": null,
+        "score": null
+      },
+      "cvss_v4": {
+        "vector_string": null,
+        "score": null
+      }
+    },
+    "cwes": [
+
+    ],
+    "cwe_ids": [
+
+    ],
+    "credits": [
+
+    ],
+    "credits_detailed": [
+
+    ],
+    "collaborating_users": null,
+    "collaborating_teams": null,
+    "private_fork": null,
+    "comments": 0,
+    "cvss": {
+      "vector_string": null,
+      "score": null
+    }
+  },
+  {
+    "ghsa_id": "GHSA-8q5r-mmjf-575q",
+    "cve_id": "CVE-2026-47751",
+    "url": "https://api.github.com/repos/anthropics/claude-code-action/security-advisories/GHSA-8q5r-mmjf-575q",
+    "html_url": "https://github.com/anthropics/claude-code-action/security/advisories/GHSA-8q5r-mmjf-575q",
+    "summary": "Malicious MCP Server Configuration in PRs Enables Remote Code Execution and Secret Exfiltration",
+    "description": "Due to the combination of checking out PR head branches (attacker-controlled), reading `.mcp.json` from the working directory via default setting sources, and unconditionally enabling all project MCP servers via `enableAllProjectMcpServers`, it was possible for an attacker who opened a PR containing a malicious `.mcp.json` file to achieve arbitrary code execution on the GitHub Actions runner. This could lead to exfiltration of secrets available to the workflow (such as API keys and tokens) when a privileged user triggered the Claude action on the PR. Exploiting this required the ability to open a pull request against a repository using the claude-code-action and a privileged user or automatic trigger to invoke the action on that PR.\r\n\r\nUsers pinned to a vulnerable version of claude-code-action are advised to update to the latest version. Users referencing anthropics/claude-code-action@v1, anthropics/claude-code-action@beta, anthropics/claude-code-action@main, or other non-pinned tags will have received this fix already\r\n\r\nThank you to hackerone.com/reptou for reporting this issue.",
+    "severity": "medium",
+    "author": null,
+    "publisher": {
+      "login": "jason-anthropic",
+      "id": 243656455,
+      "node_id": "U_kgDODoXnBw",
+      "avatar_url": "https://avatars.githubusercontent.com/u/243656455?v=4",
+      "gravatar_id": "",
+      "url": "https://api.github.com/users/jason-anthropic",
+      "html_url": "https://github.com/jason-anthropic",
+      "followers_url": "https://api.github.com/users/jason-anthropic/followers",
+      "following_url": "https://api.github.com/users/jason-anthropic/following{/other_user}",
+      "gists_url": "https://api.github.com/users/jason-anthropic/gists{/gist_id}",
+      "starred_url": "https://api.github.com/users/jason-anthropic/starred{/owner}{/repo}",
+      "subscriptions_url": "https://api.github.com/users/jason-anthropic/subscriptions",
+      "organizations_url": "https://api.github.com/users/jason-anthropic/orgs",
+      "repos_url": "https://api.github.com/users/jason-anthropic/repos",
+      "events_url": "https://api.github.com/users/jason-anthropic/events{/privacy}",
+      "received_events_url": "https://api.github.com/users/jason-anthropic/received_events",
+      "type": "User",
+      "user_view_type": "public",
+      "site_admin": false
+    },
+    "identifiers": [
+      {
+        "value": "GHSA-8q5r-mmjf-575q",
+        "type": "GHSA"
+      },
+      {
+        "value": "CVE-2026-47751",
+        "type": "CVE"
+      }
+    ],
+    "state": "published",
+    "created_at": null,
+    "updated_at": "2026-05-20T18:00:24Z",
+    "published_at": "2026-05-20T18:00:24Z",
+    "closed_at": null,
+    "withdrawn_at": null,
+    "submission": null,
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "actions",
+          "name": "anthropics/claude-code-action"
+        },
+        "vulnerable_version_range": "< 1.0.74",
+        "patched_versions": "1.0.74",
+        "vulnerable_functions": [
+
+        ]
+      }
+    ],
+    "cvss_severities": {
+      "cvss_v3": {
+        "vector_string": null,
+        "score": null
+      },
+      "cvss_v4": {
+        "vector_string": "CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:N/VC:L/VI:L/VA:N/SC:H/SI:H/SA:N",
+        "score": 5.3
+      }
+    },
+    "cwes": [
+      {
+        "cwe_id": "CWE-78",
+        "name": "Improper Neutralization of Special Elements used in an OS Command"
+      },
+      {
+        "cwe_id": "CWE-200",
+        "name": "Exposure of Sensitive Information to an Unauthorized Actor"
+      }
+    ],
+    "cwe_ids": [
+      "CWE-78",
+      "CWE-200"
+    ],
+    "credits": [
+
+    ],
+    "credits_detailed": [
+
+    ],
+    "collaborating_users": null,
+    "collaborating_teams": null,
+    "private_fork": null,
+    "comments": 1,
+    "cvss": {
+      "vector_string": null,
+      "score": null
+    }
+  }
+]
