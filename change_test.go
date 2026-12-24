@@ -74,7 +74,11 @@ func (b *bench) given() change {
 			} `json:"content"`
 		} `json:"content"`
 	}
-	b.decode(string(b.sent()[1].Messages[2]), &message)
+	requests := b.sent()
+	if len(requests) < 2 || len(requests[1].Messages) < 3 {
+		b.Fatal("the second request does not hold the result of get_change")
+	}
+	b.decode(string(requests[1].Messages[2]), &message)
 	var envelope struct {
 		Content change `json:"content"`
 	}
