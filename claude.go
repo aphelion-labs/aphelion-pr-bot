@@ -6,8 +6,8 @@ import (
 	jsonv1 "encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
+	"math"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -17,6 +17,10 @@ const (
 	// maxSpendUSD ends a review before its next request (owner decision of
 	// 2026-12-23, ADR 0016).
 	maxSpendUSD = 2.00
+	// charsPerToken turns text into tokens before the API has counted them. The model's
+	// page gives 2.5 million characters for a million tokens:
+	// https://platform.claude.com/docs/en/models/sonnet-5-6/overview
+	charsPerToken = 2.5
 	// maxOutputTokens is the documented maximum of Sonnet 5.6:
 	// https://platform.claude.com/docs/en/models/sonnet-5-6/overview
 	maxOutputTokens = 128_000
@@ -33,10 +37,6 @@ const (
 
 //go:embed prompt.md
 var systemPrompt string
-
-// ruleFiles are read from main, never from the pull request (ADR 0016). The model
-// reads the single ADRs that a change touches with read_file.
-var ruleFiles = []string{"CLAUDE.md", "docs/decisions/README.md"}
 
 // usage is the sum of the API's usage fields over all requests of a review.
 type usage struct{ input, cacheWrite, cacheRead, output int64 }
@@ -58,12 +58,25 @@ func (u usage) String() string {
 		u.usd(), u.input, u.cacheWrite, u.cacheRead, u.output)
 }
 
-// affordableOutput is the maximum output of the next request: what is left of the
-// limit at the output price, so that one answer cannot pass it (ADR 0016). Zero or
-// less means that the limit is reached.
-func (u usage) affordableOutput() int64 {
-	return min(maxOutputTokens, int64((maxSpendUSD-u.usd())*pricedTokens/priceOutput))
+// estimate is the price in USD of sending the model that many characters once.
+func estimate(characters int) float64 {
+	return float64(characters) / charsPerToken * priceCacheWrite / pricedTokens
 }
+
+// budget is what is left of the limit for the next request, and the maximum output
+// that this pays for. Each tool result lowers both before the request is sent.
+type budget struct {
+	left      float64
+	maxTokens *int64
+}
+
+func (b *budget) set(left float64) {
+	b.left = left
+	// Rounded, because 0.50 minus 0.40 is a little less than 0.10 in binary.
+	*b.maxTokens = min(maxOutputTokens, int64(math.Round(left*pricedTokens/priceOutput)))
+}
+
+var errLimit = fmt.Errorf("the review reached its limit of %.2f USD", maxSpendUSD)
 
 // converse runs the review and returns the model's answer. Every way out other
 // than a complete, valid answer is an error.
@@ -75,16 +88,14 @@ func converse(ctx context.Context, cfg config, box *toolbox, number int) (answer
 	if err != nil {
 		return answer{}, spent, err
 	}
+	rules, unread, err := box.tree.rules(ctx)
+	if err != nil {
+		return answer{}, spent, err
+	}
+	box.notChecked = unread
 	// The project rules are ours, so they may stand outside a tool result. Text of
 	// the pull request may not.
-	request := fmt.Sprintf("Review pull request %d at commit %s.\n\nThe project rules, from main:\n", number, cfg.headSHA)
-	for _, name := range ruleFiles {
-		data, err := fs.ReadFile(box.tree.roots[refMain].FS(), name)
-		if err != nil {
-			return answer{}, spent, fmt.Errorf("main has no readable %s", name)
-		}
-		request += fmt.Sprintf("\n<file path=%q>\n%s\n</file>\n", name, data)
-	}
+	request := fmt.Sprintf("Review pull request %d at commit %s.\n\n%s", number, cfg.headSHA, rules)
 
 	client := anthropic.NewClient(
 		option.WithoutEnvironmentDefaults(), option.WithAPIKey(cfg.anthropicKey), option.WithBaseURL(cfg.anthropicURL))
@@ -103,10 +114,10 @@ func converse(ctx context.Context, cfg config, box *toolbox, number int) (answer
 			Messages: []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(request))},
 		},
 	})
+	box.budget.maxTokens = &runner.Params.MaxTokens
 	for {
-		runner.Params.MaxTokens = spent.affordableOutput()
-		if runner.Params.MaxTokens <= 0 {
-			return answer{}, spent, fmt.Errorf("the review reached its limit of %.2f USD", maxSpendUSD)
+		if box.budget.set(maxSpendUSD - spent.usd()); runner.Params.MaxTokens <= 0 {
+			return answer{}, spent, errLimit
 		}
 		var failed error
 		for _, err := range runner.NextStreaming(ctx) {

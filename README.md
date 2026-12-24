@@ -9,7 +9,7 @@ The reviewer of [aphelion](https://github.com/aphelion-labs/aphelion). It review
 1. The product repository's `ci` workflow succeeds on a pull request. A small caller workflow there starts the review job of this repository, [`.github/workflows/review.yml`](.github/workflows/review.yml).
 2. The program finds the pull request for the commit. Drafts, forks, other base branches, commits that are no longer the head, and commits that already have a verdict get nothing and cost nothing.
 3. It makes the diff itself, looks up the published advisories of every changed action and Go module, and compares each pinned action with the commit its version tag points to.
-4. Claude reads the change with four read-only tools and returns findings. It gives no verdict.
+4. Claude reads the change with four read-only tools and returns findings. It gives no verdict. The rules it applies are CLAUDE.md and the ADRs with `status: accepted`, both from main.
 5. The program checks the evidence, computes the verdict, posts the review and then the check.
 
 | Outcome | Review | Check |
@@ -22,7 +22,7 @@ The reviewer of [aphelion](https://github.com/aphelion-labs/aphelion). It review
 
 Every row except the first blocks the merge. `neutral` and `skipped` are never used, because GitHub counts them as passing.
 
-What counts as serious is in [`prompt.md`](prompt.md). What counts as the merge gate is at the top of [`change.go`](change.go). The limits and prices are at the top of [`claude.go`](claude.go).
+What counts as serious is in [`prompt.md`](prompt.md). What counts as the merge gate is at the top of [`change.go`](change.go), and for ADRs in [`decisions.go`](decisions.go). The limits and prices are at the top of [`claude.go`](claude.go). A lookup has no fixed size limit: it is sent in full if it fits in what is left of the budget, and the review lists it under "Not checked" if not.
 
 ## Setup
 
@@ -104,7 +104,7 @@ scripts/setup-hooks.sh   # once per clone
 make check               # formatting, vet, lint, tests with the race detector
 ```
 
-The tests run the whole program against fake GitHub and Anthropic servers and a real git repository in a temporary folder. They need no key and no network. `testdata/` holds the real diff of aphelion pull request 35 and the real upstream advisories for it, both fetched from the GitHub API on 2026-12-23.
+The tests run the whole program against fake GitHub and Anthropic servers and a real git repository in a temporary folder. They need no key and no network. `testdata/` holds real answers of the GitHub API: the diff of aphelion pull request 35 and the upstream advisories for it, fetched on 2026-12-23, and a comparison and a commit of `amannn/action-semantic-pull-request`, fetched on 2026-12-24, with personal e-mail addresses replaced.
 
 A change here takes effect in the product repository only when its pin moves, which always needs the owner.
 

@@ -29,16 +29,17 @@ const (
 
 // What makes up the gate is decided here and nowhere else: a change to any of it
 // needs the owner, whatever the model finds (issue 1, "Changes that always need the
-// owner"). The exceptions are onlyHigherVersions and onlyRequires.
+// owner"). Three rules also look at the content: onlyHigherVersions, addModules for
+// every go.mod, and freeDecision.
 var (
 	// Files in other folders count, .github/ and .claude/ among them.
 	freeFolders = []string{"cmd", "internal", "docs", "openspec", "scripts", "testdata"}
 	// Other files in the root count, because tools also obey files that do not exist
 	// yet, such as GNUmakefile.
-	freeRootFiles = []string{"README.md", "go.sum"}
+	freeRootFiles = []string{"README.md", "go.sum", "go.mod"}
 	// These count although their folder is free. An entry that ends in / covers all
 	// below it.
-	ownerPaths = []string{"docs/decisions/", "scripts/github-setup.sh", "scripts/check-*.sh"}
+	ownerPaths = []string{decisionDir, "scripts/github-setup.sh", "scripts/check-*.sh"}
 	// These count in any folder.
 	ownerNames = []string{".shellcheckrc", "shellcheckrc"}
 )
@@ -62,6 +63,7 @@ func inGate(file string) bool {
 type workspace struct {
 	dir   string // checkout of the pull request; its history includes main
 	roots map[string]*os.Root
+	tip   string // commit of main
 	base  string // commit where the change left main
 	head  string // commit under review
 }
@@ -103,6 +105,7 @@ func openWorkspace(ctx context.Context, cfg config, hub *github) (*workspace, er
 	return &workspace{
 		dir:   cfg.prDir,
 		roots: map[string]*os.Root{refMain: mainRoot, refPR: prRoot},
+		tip:   tip,
 		base:  strings.TrimSpace(base),
 		head:  cfg.headSHA,
 	}, nil
@@ -136,13 +139,15 @@ func (w *workspace) diff(ctx context.Context, file string, options ...string) (s
 	return git(ctx, w.dir, args...)
 }
 
-// blob returns a file as it is at a commit, or "" if it is not there.
-func (w *workspace) blob(ctx context.Context, commit, file string) (string, error) {
+// blob returns a file as it is at a commit. What is not a regular file, such as a
+// symbolic link, gives git's own description of it, which no reader here accepts.
+func (w *workspace) blob(ctx context.Context, commit, file string) (text string, found bool, err error) {
 	entry, err := git(ctx, w.dir, "ls-tree", commit, "--", file)
-	if err != nil || entry == "" {
-		return "", err
+	if err != nil || !strings.HasPrefix(entry, "100") { // the modes of regular files
+		return entry, entry != "", err
 	}
-	return git(ctx, w.dir, "cat-file", "blob", commit+":"+file)
+	text, err = git(ctx, w.dir, "cat-file", "blob", commit+":"+file)
+	return text, true, err
 }
 
 // hunks returns the diff of one file from its first hunk on: the hunk headers, and the
@@ -265,7 +270,7 @@ func (w *workspace) inspect(ctx context.Context, hub *github, pr pullRequest) (*
 			return nil, err
 		}
 		isYAML := path.Ext(file) == ".yml" || path.Ext(file) == ".yaml"
-		exempt := false
+		needsOwner := inGate(file)
 		switch {
 		case isYAML:
 			for _, line := range lines {
@@ -275,15 +280,23 @@ func (w *workspace) inspect(ctx context.Context, hub *github, pr pullRequest) (*
 					}
 				}
 			}
-			exempt = path.Dir(file) == workflowDir && file != reviewWorkflow && onlyHigherVersions(lines)
+			if path.Dir(file) == workflowDir && file != reviewWorkflow && onlyHigherVersions(lines) {
+				needsOwner = false
+			}
 		case path.Base(file) == "go.mod":
 			onlyRequires, err := c.addModules(ctx, hub, w, file)
 			if err != nil {
 				return nil, err
 			}
-			exempt = file == "go.mod" && onlyRequires
+			needsOwner = needsOwner || !onlyRequires
+		case strings.HasPrefix(file, decisionDir):
+			free, err := w.freeDecision(ctx, file, lines)
+			if err != nil {
+				return nil, err
+			}
+			needsOwner = !free
 		}
-		if inGate(file) && !exempt {
+		if needsOwner {
 			c.owner = append(c.owner, fmt.Sprintf("`%s` is part of the merge gate.", file))
 		}
 	}
@@ -330,16 +343,18 @@ func (c *change) addActions(ctx context.Context, hub *github, file, text string)
 }
 
 // addModules looks up every module version that a go.mod newly requires or puts in the
-// place of another. It reports whether the file changes nothing but requirements. The
-// file is read with Go's own parser, because a line in a block does not say whether it
-// is a requirement.
+// place of another. It reports whether the file was there before, is there now, and
+// changed nothing but requirements. It uses Go's own parser, because a line in a block
+// does not say whether it is a requirement.
 func (c *change) addModules(ctx context.Context, hub *github, w *workspace, file string) (onlyRequires bool, err error) {
 	var parsed [2]*modfile.File
+	both := true
 	for i, commit := range []string{w.base, w.head} {
-		text, err := w.blob(ctx, commit, file)
+		text, found, err := w.blob(ctx, commit, file)
 		if err != nil {
 			return false, err
 		}
+		both = both && found
 		parsed[i], _ = modfile.Parse(file, []byte(text), nil) // nil if it is not valid
 	}
 	old, current := parsed[0], parsed[1]
@@ -355,7 +370,7 @@ func (c *change) addModules(ctx context.Context, hub *github, w *workspace, file
 			}
 		}
 	}
-	return withoutRequires(old) == withoutRequires(current), nil
+	return both && withoutRequires(old) == withoutRequires(current), nil
 }
 
 // modules lists the module versions that a go.mod requires or replaces others with. A

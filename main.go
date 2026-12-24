@@ -123,6 +123,7 @@ func review(ctx context.Context, cfg config, pr pullRequest) (report, error) {
 	if err != nil {
 		return report{}, err
 	}
+	reply.NotChecked = append(reply.NotChecked, box.notChecked...)
 	return judge(cfg, found, reply, cost, box.confirmed), nil
 }
 

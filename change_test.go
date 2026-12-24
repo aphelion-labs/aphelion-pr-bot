@@ -281,24 +281,69 @@ func TestMovedActionNeedsTheOwner(t *testing.T) {
 	}
 }
 
+// link replaces a file of the pull request with a symbolic link.
+func (b *bench) link(name, target string) {
+	b.Helper()
+	file := filepath.Join(b.cfg.prDir, name)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.RemoveAll(file); err != nil {
+		b.Fatal(err)
+	}
+	if err := os.Symlink(target, file); err != nil {
+		b.Fatal(err)
+	}
+	gitIn(b.T, b.cfg.prDir, "add", "-Af")
+	gitIn(b.T, b.cfg.prDir, "commit", "-qm", "link")
+	b.cfg.headSHA = gitIn(b.T, b.cfg.prDir, "rev-parse", "HEAD")
+	b.pulls(b.pull(nil))
+	b.checks()
+}
+
 func TestWorkflowReplacedByALinkNeedsTheOwner(t *testing.T) {
 	const ci = ".github/workflows/ci.yml"
 	b := newBench(t, files{ci: workflow}, files{"internal/app.go": "package other\n"})
-	file := filepath.Join(b.cfg.prDir, ci)
-	if err := os.Remove(file); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("../../internal/app.go", file); err != nil {
-		t.Fatal(err)
-	}
-	gitIn(t, b.cfg.prDir, "commit", "-qam", "link")
-	b.cfg.headSHA = gitIn(t, b.cfg.prDir, "rev-parse", "HEAD")
-	b.pulls(b.pull(nil))
-	b.checks()
+	b.link(ci, "../../internal/app.go")
 	if err := b.run(readChange(), finish()); err != nil {
 		t.Fatal(err)
 	}
 	b.wantVerdict("action_required")
+}
+
+func TestGoModInAFolder(t *testing.T) {
+	const nested, module = "internal/x/go.mod", "module x\n\ngo 1.27\n"
+	for name, test := range map[string]struct {
+		base, head files
+		owner      bool
+	}{
+		"requires change":        {files{nested: module}, files{nested: module + "\nrequire example.com/a v1.0.0\n"}, false},
+		"new":                    {nil, files{nested: module}, true},
+		"new and empty":          {nil, files{nested: emptyFile}, true},
+		"new with only requires": {nil, files{nested: "require example.com/a v1.0.0\n"}, true},
+		"emptied":                {files{nested: "require example.com/a v1.0.0\n"}, files{nested: emptyFile}, false},
+		"removed":                {files{nested: module}, files{nested: ""}, true},
+		"removed while empty":    {files{nested: emptyFile}, files{nested: ""}, true},
+		"replace":                {files{nested: module}, files{nested: module + "\nreplace example.com/a => ../a\n"}, true},
+		"in another folder":      {files{"tools/go.mod": module}, files{"tools/go.mod": module + "\nrequire example.com/a v1.0.0\n"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, test.base, test.head)
+			b.advisories("go", "example.com/a", "", `[]`, "")
+			if err := b.run(readChange(), finish()); err != nil {
+				t.Fatalf("%v\n%s", err, b.log)
+			}
+			b.wantVerdict(map[bool]string{true: "action_required", false: "success"}[test.owner])
+		})
+	}
+	t.Run("a link", func(t *testing.T) {
+		b := newBench(t, files{nested: module}, files{"internal/app.go": "package other\n"})
+		b.link(nested, module) // the target of a link can be any text, also a valid go.mod
+		if err := b.run(readChange(), finish()); err != nil {
+			t.Fatal(err)
+		}
+		b.wantVerdict("action_required")
+	})
 }
 
 func TestModeChangeInTheGateNeedsTheOwner(t *testing.T) {
@@ -615,8 +660,8 @@ func TestMainMustBeMainOnGitHub(t *testing.T) {
 }
 
 func TestLargeDiffIsNotCut(t *testing.T) {
-	big := strings.Repeat("0123456789abcdefghi\n", 5_000) + "LAST_LINE\n"
-	b := newBench(t, nil, files{"big.txt": big})
+	big := strings.Repeat("0123456789abcdefghi\n", 50_000) + "LAST_LINE\n"
+	b := newBench(t, nil, files{"internal/big.txt": big})
 	if err := b.run(readChange(), finish()); err != nil {
 		t.Fatal(err)
 	}

@@ -32,6 +32,9 @@ const (
 // files maps a path to its content; an empty content removes the file.
 type files map[string]string
 
+// emptyFile is the content of a file that is there and has none.
+const emptyFile = "(empty)"
+
 // call is one request that a fake server received.
 type call struct {
 	method, uri, auth, body string
@@ -199,7 +202,7 @@ func write(t *testing.T, dir string, content files) {
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		if err := os.WriteFile(file, []byte(strings.TrimPrefix(text, emptyFile)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -265,6 +268,14 @@ func (b *bench) pulls(list ...pullRequest) {
 // main sets the commit that main has on GitHub.
 func (b *bench) main(commit string) {
 	b.github.on("GET /repos/"+testRepo+"/git/ref/heads/main", http.StatusOK, fmt.Sprintf(`{"ref":"refs/heads/main","object":{"type":"commit","sha":%s}}`, quoted(commit)))
+}
+
+// moveMain commits to main after the change has left it.
+func (b *bench) moveMain(content files) {
+	write(b.T, b.cfg.mainDir, content)
+	gitIn(b.T, b.cfg.mainDir, "add", "-Af")
+	gitIn(b.T, b.cfg.mainDir, "commit", "-qm", "later")
+	b.main(gitIn(b.T, b.cfg.mainDir, "rev-parse", "HEAD"))
 }
 
 func check(clientID, conclusion string) string {
@@ -378,6 +389,18 @@ func (b *bench) toolResult(tool, input string) (result string, isError bool) {
 	if err := b.run(readChange(), turn("tool_use", tokens{}, use("toolu_2", tool, input)), finish()); err != nil {
 		b.Fatalf("%v\nlog:\n%s", err, b.log)
 	}
+	last := b.results(2)[0]
+	return last.text, last.isError
+}
+
+type toolAnswer struct {
+	text    string
+	isError bool
+}
+
+// results returns what the tools gave the model in request n, counted from 0.
+func (b *bench) results(n int) []toolAnswer {
+	b.Helper()
 	var request struct {
 		Messages []struct {
 			Content []struct {
@@ -389,10 +412,13 @@ func (b *bench) toolResult(tool, input string) (result string, isError bool) {
 			} `json:"content"`
 		} `json:"messages"`
 	}
-	b.decode(b.claude.calls[2].body, &request)
-	last := request.Messages[len(request.Messages)-1].Content[0]
-	if last.Type != "tool_result" {
-		b.Fatalf("last block is a %s", last.Type)
+	b.decode(b.claude.calls[n].body, &request)
+	var list []toolAnswer
+	for _, block := range request.Messages[len(request.Messages)-1].Content {
+		if block.Type != "tool_result" {
+			b.Fatalf("the last message has a %s", block.Type)
+		}
+		list = append(list, toolAnswer{block.Content[0].Text, block.IsError})
 	}
-	return last.Content[0].Text, last.IsError
+	return list
 }

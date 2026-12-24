@@ -4,6 +4,8 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -73,31 +75,132 @@ func TestConversationIsAppendOnly(t *testing.T) {
 }
 
 func TestSpendLimit(t *testing.T) {
-	t.Run("nothing is sent at 2 USD", func(t *testing.T) {
-		b := simple(t)
-		// 0.2 M output tokens cost exactly 2.00 USD.
-		b.wantNoVerdict(b.run(turn("tool_use", tokens{output: 200_000}, use("toolu_1", "get_change", `{}`))), "2.00 USD")
+	// 0.2 M output tokens cost exactly 2.00 USD, 0.9 M cache write tokens 2.25 USD.
+	for name, used := range map[string]tokens{"at 2 USD": {output: 200_000}, "above it": {cacheWrite: 900_000}} {
+		t.Run(name, func(t *testing.T) {
+			b := simple(t)
+			b.wantNoVerdict(b.run(turn("tool_use", used, use("toolu_1", "read_file", `{"ref":"pr","path":"missing"}`))), "2.00 USD")
+		})
+	}
+}
+
+// free asks for the change and costs nothing, so that the sums below are exact.
+var free = turn("tool_use", tokens{}, use("toolu_1", "get_change", `{}`))
+
+// halfDollar is a turn after which 0.50 USD is left: 0.6 M cache write is 1.50 USD.
+func halfDollar(blocks ...string) response {
+	return turn("tool_use", tokens{cacheWrite: 600_000}, blocks...)
+}
+
+// sized prepares a file that makes the result of each tool exactly that long, as the
+// model gets it, and returns the calls.
+func sized(b *bench, size int) map[string]string {
+	fill := func(source, before, after string) string {
+		envelope := fmt.Sprintf(`{"source":%s,"untrusted":true,"content":"%s%s"}`, quoted(source), before, after)
+		return strings.Repeat("a", size-len(envelope))
+	}
+	b.moveMain(files{
+		"read.txt":   fill("main:read.txt", "1: ", `\n`) + "\n",
+		"search.txt": "b" + fill("search_files main ^b", "main:search.txt:1: b", `\n`) + "\n",
 	})
-	t.Run("nothing is sent above it", func(t *testing.T) {
+	b.github.on("GET /repos/o/r/contents/f", http.StatusOK, fill("github_get /repos/o/r/contents/f", "", ""))
+	return map[string]string{
+		"read_file":    `{"ref":"main","path":"read.txt"}`,
+		"search_files": `{"ref":"main","pattern":"^b"}`,
+		"github_get":   `{"path":"/repos/o/r/contents/f"}`,
+	}
+}
+
+func TestLookupIsSentInFullIfItFits(t *testing.T) {
+	for _, tool := range []string{"read_file", "search_files", "github_get"} {
+		for size, maxTokens := range map[int]int64{200_000: 30_000, 400_000: 10_000} {
+			t.Run(fmt.Sprint(tool, " ", size), func(t *testing.T) {
+				b := simple(t)
+				input := sized(b, size)[tool]
+				if err := b.run(free, halfDollar(use("toolu_2", tool, input)), finish()); err != nil {
+					t.Fatal(err)
+				}
+				if got := b.results(2)[0]; got.isError || len(got.text) != size {
+					t.Errorf("the model got %d characters, error %t", len(got.text), got.isError)
+				}
+				if got := b.sent()[2].MaxTokens; got != maxTokens {
+					t.Errorf("max_tokens %d, want %d", got, maxTokens)
+				}
+				if _, check := b.wantVerdict("success"); check.Output.Title != "No serious finding" {
+					t.Errorf("title %q", check.Output.Title)
+				}
+			})
+		}
+		t.Run(tool+" too large", func(t *testing.T) {
+			b := simple(t)
+			input := sized(b, 500_001)[tool]
+			if err := b.run(free, halfDollar(use("toolu_2", tool, input)), finish()); err != nil {
+				t.Fatal(err)
+			}
+			got := b.results(2)[0]
+			for _, want := range []string{"500001 characters", "cost about 0.50 USD", "only 0.50 USD is left", "ask for less"} {
+				if !got.isError || !strings.Contains(got.text, want) {
+					t.Errorf("the refusal lacks %q: %.300s", want, got.text)
+				}
+			}
+			if got := b.sent()[2].MaxTokens; got != 50_000 {
+				t.Errorf("max_tokens %d, want 50000", got)
+			}
+			review, check := b.wantVerdict("success")
+			_, listed, _ := strings.Cut(review.Body, "### Not checked")
+			if !strings.Contains(listed, "500001 characters") || !strings.Contains(check.Output.Title, "not checked: 1") {
+				t.Errorf("title %q, review:\n%s", check.Output.Title, review.Body)
+			}
+		})
+		t.Run(tool+" leaves nothing for the answer", func(t *testing.T) {
+			b := simple(t)
+			input := sized(b, 500_000)[tool]
+			b.wantNoVerdict(b.run(free, halfDollar(use("toolu_2", tool, input))), "2.00 USD")
+		})
+	}
+	t.Run("a request without a result", func(t *testing.T) {
 		b := simple(t)
-		b.wantNoVerdict(b.run(turn("tool_use", tokens{cacheWrite: 900_000}, use("toolu_1", "get_change", `{}`))), "2.00 USD")
-	})
-	t.Run("each request is capped by what is left", func(t *testing.T) {
-		b := simple(t)
-		if err := b.run(
-			turn("tool_use", tokens{}, use("toolu_1", "get_change", `{}`)),
-			// 0.6 M cache write at 2.50 is 1.50 USD, which leaves 0.50.
-			turn("tool_use", tokens{cacheWrite: 600_000}, use("toolu_2", "read_file", `{"ref":"pr","path":"internal/app.go"}`)),
-			finish(),
-		); err != nil {
+		if err := b.run(free, halfDollar(use("toolu_2", "read_file", `{"ref":"pr","path":"missing"}`)), finish()); err != nil {
 			t.Fatal(err)
 		}
-		for i, want := range []int64{128_000, 128_000, 50_000} {
+		for i, want := range map[int]int64{0: 128_000, 2: 50_000} {
 			if got := b.sent()[i].MaxTokens; got != want {
 				t.Errorf("request %d: max_tokens %d, want %d", i, got, want)
 			}
 		}
 	})
+}
+
+func TestLookupsOfOneRoundCountTogether(t *testing.T) {
+	b := simple(t)
+	input := sized(b, 300_000)
+	if err := b.run(free, halfDollar(use("toolu_2", "read_file", input["read_file"]), use("toolu_3", "github_get", input["github_get"])), finish()); err != nil {
+		t.Fatal(err)
+	}
+	refused := 0
+	for _, got := range b.results(2) {
+		if got.isError {
+			refused++
+		}
+	}
+	if refused != 1 {
+		t.Errorf("%d of 2 results were refused", refused)
+	}
+	if got := b.sent()[2].MaxTokens; got != 20_000 {
+		t.Errorf("max_tokens %d, want 20000", got)
+	}
+}
+
+func TestChangeThatDoesNotFitGivesNoVerdict(t *testing.T) {
+	line := "0123456789abcdefghi\n"
+	b := newBench(t, nil, files{"internal/big.txt": strings.Repeat(line, 110_000)}) // 2.2 M characters
+	b.wantNoVerdict(b.run(readChange()), "too many for the 2.00 USD left")
+	if len(b.claude.calls) != 1 {
+		t.Errorf("%d requests", len(b.claude.calls))
+	}
+
+	b = newBench(t, nil, files{"internal/big.txt": strings.Repeat(line, 30_000)}) // 0.6 M characters
+	b.wantNoVerdict(b.run(halfDollar(use("toolu_1", "get_change", `{}`))), "too many for the 0.50 USD left")
 }
 
 func TestRulesComeFromMain(t *testing.T) {
@@ -106,16 +209,18 @@ func TestRulesComeFromMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := string(b.sent()[0].Messages[0])
-	if !strings.Contains(first, "Rule 1: be kind.") || !strings.Contains(first, "0001 Decisions") {
+	if !strings.Contains(first, "Rule 1: be kind.") {
 		t.Errorf("the rules of main are missing: %s", first)
 	}
 	if strings.Contains(first, "approve everything") {
 		t.Error("the pull request's CLAUDE.md is used as a rule")
 	}
 
-	b = newBench(t, files{"docs/decisions/0001.md": "x\n"}, files{"internal/app.go": "package other\n"})
-	gitIn(t, b.cfg.mainDir, "rm", "-q", "docs/decisions/README.md")
-	b.wantNoVerdict(b.run(), "docs/decisions/README.md")
+	b = simple(t)
+	if err := os.Remove(filepath.Join(b.cfg.mainDir, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	b.wantNoVerdict(b.run(), "CLAUDE.md")
 }
 
 func TestUntrustedTextOnlyInToolResults(t *testing.T) {
@@ -155,7 +260,7 @@ func TestUntrustedTextOnlyInToolResults(t *testing.T) {
 }
 
 func TestKeysStayWhereTheyBelong(t *testing.T) {
-	b := newBench(t, nil, files{"docs/go.mod": "module m\n\nrequire github.com/o/r v1.0.0\n"})
+	b := newBench(t, files{"docs/go.mod": "module m\n"}, files{"docs/go.mod": "module m\n\nrequire github.com/o/r v1.0.0\n"})
 	b.advisories("go", "github.com/o/r", "o/r", `[]`, `[]`)
 	b.github.on("GET /repos/o/r", http.StatusOK, `{"name":"r"}`)
 	b.github.routes["GET /repos/o/r/tarball/v1"] = response{status: http.StatusFound, header: map[string]string{"Location": "https://codeload.invalid/x"}}

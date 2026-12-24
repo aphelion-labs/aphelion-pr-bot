@@ -54,8 +54,8 @@ func TestReadFileStaysInTheCheckout(t *testing.T) {
 		}
 		box := &toolbox{tree: must(openWorkspace(t.Context(), b.cfg, newGitHub(b.github.URL, ""))), seen: map[string]string{}}
 		for _, ref := range []string{"pr", "main", "elsewhere"} {
-			if _, content, err := box.readFile(t.Context(), fileInput{Ref: ref, Path: path}); err == nil {
-				t.Errorf("%s:%s is readable: %v", ref, path, content)
+			if got, err := box.readFile(t.Context(), fileInput{Ref: ref, Path: path}); err == nil {
+				t.Errorf("%s:%s is readable: %v", ref, path, got.content)
 			}
 			if box.confirmed(finding{Source: ref + ":" + path, Quote: "OUTSIDE_SECRET"}) {
 				t.Errorf("%s:%s confirms a quote", ref, path)
@@ -244,26 +244,5 @@ func TestRedirects(t *testing.T) {
 	redirect(b, "/repos/loop/r", "/repos/loop/r")
 	if got, isError := b.toolResult("github_get", `{"path":"/repos/loop/r"}`); !isError {
 		t.Errorf("a loop: %s", got)
-	}
-}
-
-func TestToolResultLimit(t *testing.T) {
-	big := strings.Repeat("é", maxToolResult)
-	for tool, input := range map[string]string{
-		"read_file":    `{"ref":"main","path":"big.txt"}`,
-		"search_files": `{"ref":"main","pattern":"é"}`,
-		"github_get":   `{"path":"/repos/o/r/contents/big"}`,
-	} {
-		b := newBench(t, files{"big.txt": big + "\n"}, files{"internal/app.go": "package other\n"})
-		b.github.on("GET /repos/o/r/contents/big", http.StatusOK, big)
-		got, isError := b.toolResult(tool, input)
-		if !isError || strings.Contains(got, "é") || !strings.Contains(got, "the limit is 50000") || !strings.Contains(got, "ask for less") {
-			t.Errorf("%s: %.200s", tool, got)
-		}
-	}
-	// Characters count, not bytes: this one is over 50,000 bytes and under the limit.
-	b := newBench(t, files{"fits.txt": strings.Repeat("é", maxToolResult-200) + "\n"}, files{"internal/app.go": "package other\n"})
-	if got, isError := b.toolResult("read_file", `{"ref":"main","path":"fits.txt"}`); isError {
-		t.Errorf("%.200s", got)
 	}
 }

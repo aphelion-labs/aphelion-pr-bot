@@ -56,8 +56,8 @@ func TestReviewWorkflow(t *testing.T) {
 	}
 }
 
-// TestMainIsNotATag runs the workflow's own command where a tag has the short name
-// of main. Anyone who can push a branch can push such a tag.
+// TestMainIsNotATag runs the workflow's own command where a tag and a branch have the
+// short name of main. Anyone who can push a branch can push such a tag.
 func TestMainIsNotATag(t *testing.T) {
 	data, err := os.ReadFile(".github/workflows/review.yml")
 	if err != nil {
@@ -84,6 +84,7 @@ func TestMainIsNotATag(t *testing.T) {
 	for _, name := range []string{"origin/main", "main", "remotes/origin/main", "refs/remotes/origin/main"} {
 		gitIn(t, remote, "update-ref", "refs/tags/"+name, "HEAD")
 	}
+	gitIn(t, remote, "update-ref", "refs/heads/origin/main", "HEAD") // a branch of that name, too
 	// The refspecs of actions/checkout with fetch-depth: 0.
 	gitIn(t, pr, "fetch", "-q", remote, "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*")
 	gitIn(t, pr, "checkout", "-q", "--detach", "refs/remotes/origin/change")

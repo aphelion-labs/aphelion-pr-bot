@@ -28,9 +28,10 @@ const (
 	// readRetries is the default of the Anthropic SDK, used for GitHub as well:
 	// https://platform.claude.com/docs/en/cli-sdks-libraries/sdks/go
 	readRetries = 2
-	// retryWait is the time between two tries if GitHub names none. Open decision:
-	// one second, the smallest step of its Retry-After header.
-	retryWait = time.Second
+	// retryWait is the time before the second try if GitHub names none. It doubles for
+	// the next, as in the same SDK:
+	// https://github.com/anthropics/anthropic-sdk-go/blob/v2.27.0/internal/requestconfig/requestconfig.go
+	retryWait = 500 * time.Millisecond
 )
 
 // github is one credential for the GitHub REST API. The posting token and the
@@ -55,7 +56,7 @@ func (retryingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if req.Method != http.MethodGet || try == readRetries || err == nil && !mayPass(resp) {
 			return resp, err
 		}
-		wait := retryWait
+		wait := retryWait << try
 		if err == nil {
 			_ = resp.Body.Close()
 			if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil {
