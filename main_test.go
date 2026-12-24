@@ -226,6 +226,9 @@ func TestUnreadableChecksOrPullRequestsPostNothing(t *testing.T) {
 		"more checks than one page": func(b *bench) {
 			b.github.on(b.checksRoute(), http.StatusOK, `{"total_count":101,"check_runs":[]}`)
 		},
+		"more pull requests than one page": func(b *bench) {
+			b.pulls(slices.Repeat([]pullRequest{b.pull(func(p *pullRequest) { p.State = "closed" })}, 100)...)
+		},
 		"pull requests fail": func(b *bench) {
 			b.github.on(fmt.Sprintf("GET /repos/%s/commits/%s/pulls?per_page=100", testRepo, b.cfg.headSHA), http.StatusBadGateway, ``)
 		},
@@ -378,6 +381,53 @@ func TestReviewText(t *testing.T) {
 			t.Fatalf("%q is missing or out of order:\n%s", part, review.Body)
 		}
 		at += next
+	}
+}
+
+func TestPostedTextIsInert(t *testing.T) {
+	// Each of these did something on GitHub before: a mention, or hiding the rest.
+	attacks := []string{"@name", "&#64;name", "&#x40;name", "&commat;name", "<!-- hidden", "<details>", "<a href=x>"}
+	b := simple(t)
+	var findings []finding
+	for _, attack := range attacks {
+		f := actual("serious")
+		f.Title, f.Why, f.Quote, f.File = attack, "\n"+attack, attack, pointer("internal/\n"+attack)
+		findings = append(findings, f)
+	}
+	reply := answer{Findings: findings, NotChecked: attacks, Summary: strings.Join(attacks, "\n")}
+	if err := b.run(readChange(), turn("end_turn", tokens{}, text(quoted(reply)))); err != nil {
+		t.Fatal(err)
+	}
+	review, _ := b.wantVerdict("failure")
+	posted := []string{review.Body}
+
+	gate := newGitHub(b.github.URL, appToken)
+	if err := gate.postCheck(t.Context(), testRepo, b.cfg.headSHA, noVerdict, strings.Join(attacks, " "), strings.Join(attacks, "\n")); err != nil {
+		t.Fatal(err)
+	}
+	var check postedCheck
+	posts := b.posts()
+	b.decode(posts[len(posts)-1].body, &check)
+	posted = append(posted, check.Output.Title, check.Output.Summary)
+	for i, content := range posted {
+		for _, attack := range attacks {
+			if strings.Contains(content, attack) {
+				t.Errorf("posted text %d still contains %q", i, attack)
+			}
+		}
+	}
+}
+
+func TestPassSaysWhatWasNotChecked(t *testing.T) {
+	for count, want := range map[int]string{0: "No serious finding", 1: "No serious finding, not checked: 1", 3: "No serious finding, not checked: 3"} {
+		b := simple(t)
+		reply := answer{Findings: []finding{}, NotChecked: slices.Repeat([]string{"Something"}, count), Summary: "s"}
+		if err := b.run(readChange(), turn("end_turn", tokens{}, text(quoted(reply)))); err != nil {
+			t.Fatal(err)
+		}
+		if _, check := b.wantVerdict("success"); check.Output.Title != want {
+			t.Errorf("title %q, want %q", check.Output.Title, want)
+		}
 	}
 }
 

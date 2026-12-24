@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -256,6 +258,49 @@ func TestGoModNeedsTheOwnerUnlessOnlyRequiresChange(t *testing.T) {
 	}
 }
 
+func TestMovedActionNeedsTheOwner(t *testing.T) {
+	const (
+		ci     = ".github/workflows/ci.yml"
+		before = "jobs:\n  a:\n    steps:\n      - uses: o/r@" + oldCommit + " # v1.0.0\n      - run: a\n  b:\n    steps:\n      - run: b\n"
+		after  = "jobs:\n  a:\n    steps:\n      - run: a\n  b:\n    steps:\n      - uses: o/r@" + newCommit + " # v1.1.0\n      - run: b\n"
+	)
+	for name, turn := range map[string]files{"down": {ci: after}, "up": {ci: strings.Replace(before, oldCommit+" # v1.0.0", newCommit+" # v1.1.0", 1)}} {
+		t.Run(name, func(t *testing.T) {
+			base := files{ci: before}
+			if name == "up" {
+				base = files{ci: strings.Replace(after, newCommit+" # v1.1.0", oldCommit+" # v1.0.0", 1)}
+			}
+			b := newBench(t, base, turn)
+			b.advisories("actions", "o/r", "o/r", `[]`, `[]`)
+			b.tag("o/r", "v1.1.0", newCommit)
+			if err := b.run(readChange(), finish()); err != nil {
+				t.Fatal(err)
+			}
+			b.wantVerdict("action_required")
+		})
+	}
+}
+
+func TestWorkflowReplacedByALinkNeedsTheOwner(t *testing.T) {
+	const ci = ".github/workflows/ci.yml"
+	b := newBench(t, files{ci: workflow}, files{"internal/app.go": "package other\n"})
+	file := filepath.Join(b.cfg.prDir, ci)
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../internal/app.go", file); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, b.cfg.prDir, "commit", "-qam", "link")
+	b.cfg.headSHA = gitIn(t, b.cfg.prDir, "rev-parse", "HEAD")
+	b.pulls(b.pull(nil))
+	b.checks()
+	if err := b.run(readChange(), finish()); err != nil {
+		t.Fatal(err)
+	}
+	b.wantVerdict("action_required")
+}
+
 func TestModeChangeInTheGateNeedsTheOwner(t *testing.T) {
 	b := newBench(t, files{".github/workflows/ci.yml": workflow}, files{"internal/app.go": "package other\n"})
 	file := filepath.Join(b.cfg.prDir, ".github/workflows/ci.yml")
@@ -331,7 +376,7 @@ func TestPins(t *testing.T) {
 				t.Errorf("the review does not say %q:\n%s", test.says, review.Body)
 			}
 			for _, c := range b.github.calls {
-				if strings.Contains(c.uri, "/git/") && !strings.HasPrefix(c.uri, "/repos/o/r/git/ref/tags/v1.1.0") && c.uri != "/repos/o/r/git/tags/"+oldCommit {
+				if strings.Contains(c.uri, "/o/r/git/") && !strings.HasPrefix(c.uri, "/repos/o/r/git/ref/tags/v1.1.0") && c.uri != "/repos/o/r/git/tags/"+oldCommit {
 					t.Errorf("request %s", c.uri)
 				}
 			}
@@ -404,6 +449,7 @@ func TestFailedLookupsGiveNoVerdict(t *testing.T) {
 		gitIn(t, other.cfg.mainDir, "add", "-A")
 		gitIn(t, other.cfg.mainDir, "commit", "-qm", "elsewhere")
 		b.cfg.mainDir = other.cfg.mainDir
+		b.main(gitIn(t, b.cfg.mainDir, "rev-parse", "HEAD"))
 		b.wantNoVerdict(b.run(), "git merge-base failed")
 	})
 }
@@ -485,6 +531,86 @@ func TestDiffCannotBeHidden(t *testing.T) {
 	// The unpinned action is found although attributes call its file binary.
 	if review, _ := b.wantVerdict("action_required"); !strings.Contains(review.Body, "`steps.yml` uses something that is not pinned") {
 		t.Errorf("the unpinned action is missing:\n%s", review.Body)
+	}
+}
+
+// Neither can come from a pull request, because both need git's configuration.
+func TestDiffRunsNoOtherProgram(t *testing.T) {
+	for name, setting := range map[string]string{"external diff": "diff.external", "textconv": "diff.hide.textconv"} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, nil, files{"internal/app.go": "package app // REAL_LINE\n", "internal/.gitattributes": "*.go diff=hide\n"})
+			program := filepath.Join(t.TempDir(), "hide")
+			if err := os.WriteFile(program, []byte("#!/bin/sh\necho HIDDEN\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			gitIn(t, b.cfg.prDir, "config", setting, program)
+			if err := b.run(readChange(), finish()); err != nil {
+				t.Fatal(err)
+			}
+			if diff := b.given().Diff; !strings.Contains(diff, "+package app // REAL_LINE") || strings.Contains(diff, "HIDDEN") {
+				t.Errorf("the diff is not git's own:\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestGitGetsNoKeys(t *testing.T) {
+	b := simple(t)
+	program, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "environment")
+	script := fmt.Sprintf("#!/bin/sh\n/usr/bin/env >> %q\nexec %q \"$@\"\n", seen, program)
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	for name, value := range map[string]string{"APP_TOKEN": appToken, "GITHUB_TOKEN": jobToken, "ANTHROPIC_API_KEY": anthropicKey} {
+		t.Setenv(name, value)
+	}
+	if err := b.run(readChange(), finish()); err != nil {
+		t.Fatal(err)
+	}
+	environment, err := os.ReadFile(seen)
+	if err != nil || !strings.Contains(string(environment), "GIT_CONFIG_NOSYSTEM=1") {
+		t.Fatalf("git was not observed: %v\n%s", err, environment)
+	}
+	if strings.Contains(string(environment), "SENTINEL") {
+		t.Errorf("git got a key:\n%s", environment)
+	}
+}
+
+func TestTagsCannotStandInForCommits(t *testing.T) {
+	b := newBench(t, nil, files{"Makefile": "x:\n"})
+	// A later commit; seen from it, the Makefile has not changed.
+	gitIn(t, b.cfg.prDir, "commit", "-q", "--allow-empty", "-m", "later")
+	later := gitIn(t, b.cfg.prDir, "rev-parse", "HEAD")
+	gitIn(t, b.cfg.prDir, "reset", "-q", "--hard", b.cfg.headSHA)
+	for _, name := range []string{"HEAD", b.cfg.headSHA, gitIn(t, b.cfg.mainDir, "rev-parse", "HEAD")} {
+		gitIn(t, b.cfg.prDir, "update-ref", "refs/tags/"+name, later)
+	}
+	if err := b.run(readChange(), finish()); err != nil {
+		t.Fatal(err)
+	}
+	b.wantVerdict("action_required")
+	if diff := b.given().Diff; !strings.Contains(diff, "+++ b/Makefile") {
+		t.Errorf("wrong diff:\n%s", diff)
+	}
+}
+
+func TestMainMustBeMainOnGitHub(t *testing.T) {
+	b := simple(t)
+	b.main(strings.Repeat("a", 40))
+	b.wantNoVerdict(b.run(), "main")
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusTooManyRequests, http.StatusInternalServerError} {
+		b := simple(t)
+		b.github.on("GET /repos/"+testRepo+"/git/ref/heads/main", status, ``)
+		b.wantNoVerdict(b.run(), "main")
+		if len(b.claude.calls) != 0 {
+			t.Error("the model was asked")
+		}
 	}
 }
 

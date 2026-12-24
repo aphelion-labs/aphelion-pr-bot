@@ -170,6 +170,9 @@ func (g *github) findPullRequest(ctx context.Context, repo, sha string) (*pullRe
 	if err := g.get(ctx, fmt.Sprintf("/repos/%s/commits/%s/pulls?per_page=%d", repo, sha, pageSize), &all); err != nil {
 		return nil, 0, fmt.Errorf("find the pull request: %w", err)
 	}
+	if len(all) >= pageSize {
+		return nil, 0, errors.New("find the pull request: more than one page of them")
+	}
 	var found *pullRequest
 	sameHead := 0
 	for _, pr := range all {
@@ -217,7 +220,7 @@ func (g *github) hasVerdict(ctx context.Context, repo, sha, clientID string) (bo
 // approves or requests changes (ADR 0011).
 func (g *github) postReview(ctx context.Context, repo string, number int, sha, body string) (string, error) {
 	data, err := g.send(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/pulls/%d/reviews", repo, number), acceptJSON,
-		map[string]string{"commit_id": sha, "event": "COMMENT", "body": withoutMentions(body)})
+		map[string]string{"commit_id": sha, "event": "COMMENT", "body": inert(body)})
 	if err != nil {
 		return "", err
 	}
@@ -236,7 +239,7 @@ func (g *github) postCheck(ctx context.Context, repo, sha string, result outcome
 		"head_sha":   sha,
 		"status":     "completed",
 		"conclusion": conclusion(result),
-		"output":     map[string]string{"title": withoutMentions(title), "summary": withoutMentions(summary)},
+		"output":     map[string]string{"title": inert(title), "summary": inert(summary)},
 	})
 	return err
 }

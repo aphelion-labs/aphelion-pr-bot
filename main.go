@@ -104,11 +104,11 @@ func review(ctx context.Context, cfg config, pr pullRequest) (report, error) {
 	if cfg.jobToken == "" {
 		return report{}, errors.New("GITHUB_TOKEN is empty or missing")
 	}
-	tree, err := openWorkspace(ctx, cfg)
+	hub := newGitHub(cfg.githubURL, cfg.jobToken)
+	tree, err := openWorkspace(ctx, cfg, hub)
 	if err != nil {
 		return report{}, err
 	}
-	hub := newGitHub(cfg.githubURL, cfg.jobToken)
 	found, err := tree.inspect(ctx, hub, pr)
 	if err != nil {
 		return report{}, err

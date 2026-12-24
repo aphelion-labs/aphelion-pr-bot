@@ -14,7 +14,7 @@ The reviewer of [aphelion](https://github.com/aphelion-labs/aphelion). It review
 
 | Outcome | Review | Check |
 |---|---|---|
-| No serious finding | posted | `success` |
+| No serious finding | posted | `success`; the title counts what could not be checked |
 | A serious finding | posted | `failure` |
 | No serious finding, but the change touches the merge gate | posted | `action_required`; only the owner merges |
 | No verdict: a refusal, a cut-off or invalid answer, an API error, a failed lookup, the spend limit, two open pull requests with the same head | none | `action_required`, with the reason in its title |

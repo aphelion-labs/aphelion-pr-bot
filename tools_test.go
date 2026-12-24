@@ -52,7 +52,7 @@ func TestReadFileStaysInTheCheckout(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		box := &toolbox{tree: must(openWorkspace(t.Context(), b.cfg)), seen: map[string]string{}}
+		box := &toolbox{tree: must(openWorkspace(t.Context(), b.cfg, newGitHub(b.github.URL, ""))), seen: map[string]string{}}
 		for _, ref := range []string{"pr", "main", "elsewhere"} {
 			if _, content, err := box.readFile(t.Context(), fileInput{Ref: ref, Path: path}); err == nil {
 				t.Errorf("%s:%s is readable: %v", ref, path, content)
@@ -211,7 +211,7 @@ func TestGithubGetRefuses(t *testing.T) {
 			t.Errorf("%s: %s", input, got)
 		}
 		for _, c := range b.github.calls {
-			if c.auth == "Bearer "+jobToken {
+			if c.auth == "Bearer "+jobToken && c.uri != "/repos/"+testRepo+"/git/ref/heads/main" {
 				t.Errorf("%s reached GitHub as %s %s", input, c.method, c.uri)
 			}
 		}

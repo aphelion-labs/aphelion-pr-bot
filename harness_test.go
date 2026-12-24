@@ -237,6 +237,7 @@ func newBench(t *testing.T, base, head files) *bench {
 
 	b.pulls(b.pull(nil))
 	b.checks()
+	b.main(gitIn(t, main, "rev-parse", "HEAD"))
 	b.github.on("POST /repos/"+testRepo+"/pulls/7/reviews", http.StatusOK, `{"html_url":"https://github.com/review"}`)
 	b.github.on("POST /repos/"+testRepo+"/check-runs", http.StatusCreated, `{}`)
 	return b
@@ -259,6 +260,11 @@ func (b *bench) pull(edit func(*pullRequest)) pullRequest {
 
 func (b *bench) pulls(list ...pullRequest) {
 	b.github.on(fmt.Sprintf("GET /repos/%s/commits/%s/pulls?per_page=100", testRepo, b.cfg.headSHA), http.StatusOK, quoted(list))
+}
+
+// main sets the commit that main has on GitHub.
+func (b *bench) main(commit string) {
+	b.github.on("GET /repos/"+testRepo+"/git/ref/heads/main", http.StatusOK, fmt.Sprintf(`{"ref":"refs/heads/main","object":{"type":"commit","sha":%s}}`, quoted(commit)))
 }
 
 func check(clientID, conclusion string) string {

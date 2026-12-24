@@ -66,7 +66,7 @@ type workspace struct {
 	head  string // commit under review
 }
 
-func openWorkspace(ctx context.Context, cfg config) (*workspace, error) {
+func openWorkspace(ctx context.Context, cfg config, hub *github) (*workspace, error) {
 	mainRoot, err := os.OpenRoot(cfg.mainDir)
 	if err != nil {
 		return nil, errors.New("the checkout of main is missing")
@@ -87,7 +87,16 @@ func openWorkspace(ctx context.Context, cfg config) (*workspace, error) {
 	if err != nil {
 		return nil, err
 	}
-	base, err := git(ctx, cfg.prDir, "merge-base", strings.TrimSpace(tip), cfg.headSHA)
+	// The diff, the owner's paths and the project rules all start from this checkout.
+	tip = strings.TrimSpace(tip)
+	upstream, err := hub.refCommit(ctx, cfg.repo, "heads/main")
+	if err != nil {
+		return nil, fmt.Errorf("look up main: %w", err)
+	}
+	if tip != upstream {
+		return nil, errors.New("the checkout of main is not at the commit that main has on GitHub")
+	}
+	base, err := git(ctx, cfg.prDir, "merge-base", tip, cfg.headSHA)
 	if err != nil {
 		return nil, err
 	}
@@ -136,22 +145,18 @@ func (w *workspace) blob(ctx context.Context, commit, file string) (string, erro
 	return git(ctx, w.dir, "cat-file", "blob", commit+":"+file)
 }
 
-// changedLines returns the added and removed lines of one file, each with its
-// leading + or -.
-func (w *workspace) changedLines(ctx context.Context, file string) ([]string, error) {
+// hunks returns the diff of one file from its first hunk on: the hunk headers, and the
+// removed and added lines with their leading - or +.
+func (w *workspace) hunks(ctx context.Context, file string) ([]string, error) {
 	out, err := w.diff(ctx, file, "--unified=0")
 	if err != nil {
 		return nil, err
 	}
-	var lines []string
-	inHunk := false // the file header also has lines that start with + and -
-	for line := range strings.Lines(out) {
-		inHunk = inHunk || strings.HasPrefix(line, "@@ ")
-		if inHunk && (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")) {
-			lines = append(lines, strings.TrimRight(line, "\r\n"))
-		}
+	_, body, found := strings.Cut(out, "\n@@ ")
+	if !found {
+		return nil, nil // only the mode of the file changed, or an empty file
 	}
-	return lines, nil
+	return strings.Split(strings.TrimRight("@@ "+body, "\r\n"), "\n"), nil
 }
 
 // change is what the program finds out itself, before the model is asked. The model
@@ -208,11 +213,19 @@ var (
 	pinnedUse = regexp.MustCompile(`^(\s*(?:-\s+)?uses:\s+([\w.-]+/[\w.-]+)(?:/[\w./-]+)?)@([0-9a-f]{40})\s+#\s*(v?[0-9]+(?:\.[0-9]+){0,2})\s*$`)
 )
 
-// onlyHigherVersions reports whether the changed lines do nothing but move actions
-// that the file already uses to higher pinned versions.
+// onlyHigherVersions reports whether the hunks do nothing but set actions, where the
+// file already uses them, to higher pinned versions. A hunk with another place in the
+// new file than in the old one moves a line, and a moved step runs in another job.
 func onlyHigherVersions(lines []string) bool {
 	var removed, added [][]string
 	for _, line := range lines {
+		if place, ok := strings.CutPrefix(line, "@@ -"); ok {
+			before, rest, _ := strings.Cut(place, " +")
+			if after, _, _ := strings.Cut(rest, " @@"); before != after {
+				return false
+			}
+			continue
+		}
 		pin := pinnedUse.FindStringSubmatch(line[1:])
 		switch {
 		case pin == nil:
@@ -247,7 +260,7 @@ func (w *workspace) inspect(ctx context.Context, hub *github, pr pullRequest) (*
 		return nil, err
 	}
 	for _, file := range strings.Split(strings.TrimSuffix(names, "\x00"), "\x00") {
-		lines, err := w.changedLines(ctx, file)
+		lines, err := w.hunks(ctx, file)
 		if err != nil {
 			return nil, err
 		}
@@ -293,7 +306,7 @@ func (c *change) addActions(ctx context.Context, hub *github, file, text string)
 		return nil
 	}
 	repo, commit, tag := pin[2], pin[3], pin[4]
-	tagged, err := hub.tagCommit(ctx, repo, tag)
+	tagged, err := hub.refCommit(ctx, repo, "tags/"+tag)
 	if err != nil {
 		return fmt.Errorf("tag %s of %s: %w", tag, repo, err)
 	}
@@ -425,10 +438,10 @@ func (g *github) getPublic(ctx context.Context, address string, out any) error {
 	return err
 }
 
-// tagCommit returns the commit that a tag points to in the repository itself, or ""
-// if it has no such tag. Its advisories were read before, so a missing repository
-// has already been an error.
-func (g *github) tagCommit(ctx context.Context, repo, tag string) (string, error) {
+// refCommit returns the commit that a ref, such as tags/v1.2.3, points to in the
+// repository itself, or "" if it has no such ref. The advisories of an action are read
+// before its tag, so a missing repository has already been an error.
+func (g *github) refCommit(ctx context.Context, repo, ref string) (string, error) {
 	type object struct {
 		Type string `json:"type"`
 		SHA  string `json:"sha"`
@@ -437,18 +450,18 @@ func (g *github) tagCommit(ctx context.Context, repo, tag string) (string, error
 		Ref    string `json:"ref"` // only in the first answer
 		Object object `json:"object"`
 	}
-	err := g.getPublic(ctx, fmt.Sprintf("/repos/%s/git/ref/tags/%s", repo, tag), &answer)
+	err := g.getPublic(ctx, fmt.Sprintf("/repos/%s/git/ref/%s", repo, ref), &answer)
 	if status, ok := errors.AsType[statusError](err); ok && status.code == http.StatusNotFound {
 		return "", nil
 	}
-	if err == nil && answer.Ref != "refs/tags/"+tag {
+	if err == nil && answer.Ref != "refs/"+ref {
 		return "", errors.New("GitHub answered for another ref")
 	}
 	for err == nil && answer.Object.Type == "tag" { // an annotated tag is an object of its own
 		err = g.getPublic(ctx, fmt.Sprintf("/repos/%s/git/tags/%s", repo, answer.Object.SHA), &answer)
 	}
 	if err == nil && answer.Object.Type != "commit" {
-		err = errors.New("the tag does not point to a commit")
+		err = errors.New("the ref does not point to a commit")
 	}
 	return answer.Object.SHA, err
 }

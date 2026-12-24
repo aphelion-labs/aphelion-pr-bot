@@ -143,6 +143,8 @@ func judge(cfg config, c *change, a answer, cost usage, confirmed func(finding) 
 		result.outcome, result.title = serious, fmt.Sprintf("Serious findings: %d", len(blocking))
 	case len(c.owner) > 0:
 		result.outcome, result.title = needsOwner, "No serious finding, but only the owner may merge this change"
+	case len(a.NotChecked) > 0:
+		result.title += fmt.Sprintf(", not checked: %d", len(a.NotChecked))
 	}
 
 	var body strings.Builder
@@ -194,8 +196,9 @@ func (f finding) markdown(cfg config, number int, confirmed bool) string {
 	return out.String()
 }
 
-// withoutMentions puts a zero-width space after every @, so that nothing the bot
-// posts can notify a person or command another bot.
-func withoutMentions(text string) string {
-	return strings.ReplaceAll(text, "@", "@\u200b")
+// inert keeps text from doing anything on GitHub: notify a person, command another
+// bot, or hide what follows it. A zero-width space after the character breaks every
+// mention, HTML entity (&#64; is an @) and HTML tag or comment.
+func inert(text string) string {
+	return strings.NewReplacer("@", "@\u200b", "&", "&\u200b", "<", "<\u200b").Replace(text)
 }

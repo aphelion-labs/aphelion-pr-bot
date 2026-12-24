@@ -48,6 +48,13 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: bot
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: bot/go.mod
+          cache: false
+      - name: build the bot
+        working-directory: bot
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aphelion-pr-bot" .
       - name: check out the pull request
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,14 +64,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: check out main from the same history
-        run: git -C pr worktree add --detach "$GITHUB_WORKSPACE/main" origin/main
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: bot/go.mod
-          cache: false
-      - name: build the bot
-        working-directory: bot
-        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aphelion-pr-bot" .
+        # The full name: a tag called origin/main would win over the short one.
+        run: git -C pr worktree add --detach "$GITHUB_WORKSPACE/main" refs/remotes/origin/main
       - name: make the App token
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
