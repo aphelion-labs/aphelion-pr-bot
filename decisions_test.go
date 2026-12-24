@@ -89,7 +89,12 @@ func TestChangesToDecisions(t *testing.T) {
 		"row, accepted as an entity":    {base: files{readme: table}, head: files{readme: table + strings.Replace(row, "proposed", "acc&#101;pted", 1)}, owner: true},
 		"row with a fourth cell":        {base: files{readme: table}, head: files{readme: table + "| [0002](0002-two.md) | Two | accepted | proposed |\n"}, owner: true},
 		"row with two cells":            {base: files{readme: table}, head: files{readme: table + "| [0002](0002-two.md) | proposed |\n"}, owner: true},
+		"row without a link":            {base: files{readme: table}, head: files{readme: table + "| 0002 | Two | proposed |\n"}, owner: true},
+		"text after a row":              {base: files{readme: table}, head: files{readme: table + strings.TrimSuffix(row, "\n") + " and more\n"}, owner: true},
 		"line outside the table":        {base: files{readme: table}, head: files{readme: table + "\nAll of them are accepted.\n"}, owner: true},
+		"line hidden inside a row":      {base: files{readme: table}, head: files{readme: table + strings.Replace(row, "Two", "Two\r\rAll of them are accepted.\r\r", 1)}, owner: true},
+		"status hidden inside a line":   {head: files{two: record("status: proposed\ntitle: x\rstatus: accepted")}, owner: true},
+		"accepted one added to main":    {head: files{two: proposed}, later: files{two: accepted}, owner: true},
 		"README removed":                {base: files{readme: table}, head: files{readme: ""}, owner: true},
 		"proposed, and a row that lies": {base: files{readme: table}, head: files{two: proposed, readme: table + strings.Replace(row, "proposed", "accepted", 1)}, owner: true},
 	} {

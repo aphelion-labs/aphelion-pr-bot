@@ -214,8 +214,9 @@ var (
 	usesLocal  = regexp.MustCompile(`\buses["']?\s*:\s*["']?\./`)
 	// pinnedUse is a whole line of the form used on main: `uses: owner/name@commit # v1.2.3`.
 	// Its groups are all before the @, the repository, the commit and the tag. The tag
-	// becomes part of a request, so nothing but a plain version may match.
-	pinnedUse = regexp.MustCompile(`^(\s*(?:-\s+)?uses:\s+([\w.-]+/[\w.-]+)(?:/[\w./-]+)?)@([0-9a-f]{40})\s+#\s*(v?[0-9]+(?:\.[0-9]+){0,2})\s*$`)
+	// becomes part of a request, so nothing but a plain version may match. Only spaces may
+	// separate the parts: \s would also match a carriage return, which ends the comment.
+	pinnedUse = regexp.MustCompile(`^( *(?:- +)?uses: +([\w.-]+/[\w.-]+)(?:/[\w./-]+)?)@([0-9a-f]{40}) +# *(v?[0-9]+(?:\.[0-9]+){0,2}) *$`)
 )
 
 // onlyHigherVersions reports whether the hunks do nothing but set actions, where the
@@ -473,7 +474,9 @@ func (g *github) refCommit(ctx context.Context, repo, ref string) (string, error
 		return "", errors.New("GitHub answered for another ref")
 	}
 	for err == nil && answer.Object.Type == "tag" { // an annotated tag is an object of its own
-		err = g.getPublic(ctx, fmt.Sprintf("/repos/%s/git/tags/%s", repo, answer.Object.SHA), &answer)
+		tag := answer.Object.SHA
+		answer.Object = object{} // or an answer without one would repeat the request forever
+		err = g.getPublic(ctx, fmt.Sprintf("/repos/%s/git/tags/%s", repo, tag), &answer)
 	}
 	if err == nil && answer.Object.Type != "commit" {
 		err = errors.New("the ref does not point to a commit")

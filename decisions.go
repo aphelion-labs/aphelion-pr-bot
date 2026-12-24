@@ -15,8 +15,9 @@ const decisionDir = "docs/decisions/"
 var (
 	decisionName = regexp.MustCompile(`^docs/decisions/[0-9]{4}-[^/]*\.md$`)
 	// proposedRow is a row of the README's table with exactly three cells. GitHub does
-	// not show a fourth one, so it could hide what the third one says.
-	proposedRow = regexp.MustCompile(`^\| \[[^|]*\|[^|]*\| proposed \|$`)
+	// not show a fourth one, so it could hide what the third one says. A carriage return
+	// ends a line in Markdown but not in git, so it could put text outside the table.
+	proposedRow = regexp.MustCompile(`^\| \[[^|\r]*\|[^|\r]*\| proposed \|$`)
 )
 
 // frontMatter returns the value of a key in the text between a first line --- and the
@@ -30,6 +31,9 @@ func frontMatter(text, key string) string {
 	}
 	value, count := "", 0
 	for _, line := range lines[1 : end+1] {
+		if strings.Contains(line, "\r") {
+			return "" // ends a line in YAML, so there may be a second status
+		}
 		if rest, ok := strings.CutPrefix(line, key+":"); ok {
 			value = strings.Trim(rest, " ")
 			count++

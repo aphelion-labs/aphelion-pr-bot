@@ -400,6 +400,9 @@ func TestPins(t *testing.T) {
 		"a comment with more than a version": {
 			strings.Replace(line, "v1.1.0", "v1.1.0/../../heads/x", 1), func(*bench) {}, "action_required", "not pinned as `commit # version`",
 		},
+		"a version outside the comment, for YAML": {
+			strings.Replace(line, "# v1.1.0", "#\r        v1.1.0", 1), func(*bench) {}, "action_required", "not pinned as `commit # version`",
+		},
 		"no commit": {"      - uses: o/r@v1\n", func(*bench) {}, "action_required", "not pinned as `commit # version`"},
 		"image":     {"      - uses: docker://alpine:3\n", func(*bench) {}, "action_required", "not pinned as `commit # version`"},
 		"hidden behind a local action": {
@@ -479,6 +482,7 @@ func TestFailedLookupsGiveNoVerdict(t *testing.T) {
 		"upstream list is an error": {upstream, http.StatusOK, `{"message":"no"}`},
 		"more than one page":        {upstream, http.StatusOK, page},
 		"tag object gone":           {object, http.StatusNotFound, ``},
+		"tag object without a ref":  {object, http.StatusOK, `{}`},
 		"tag without a commit":      {tag, http.StatusOK, `{"ref":"refs/tags/v1.1.0"}`},
 		"tag of a tree":             {tag, http.StatusOK, `{"ref":"refs/tags/v1.1.0","object":{"type":"tree","sha":"` + newCommit + `"}}`},
 		"answer for another ref":    {tag, http.StatusOK, `{"ref":"refs/tags/v1.1.0-rc","object":{"type":"commit","sha":"` + newCommit + `"}}`},
