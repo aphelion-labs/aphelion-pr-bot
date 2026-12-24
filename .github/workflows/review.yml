@@ -1,0 +1,86 @@
+# The review job, called by .github/workflows/review.yml of the product repository
+# (ADR 0016 there). The README says what the caller must pass.
+#
+# This job holds the keys. It builds and runs only this repository's code; the pull
+# request is checked out to be read. Every way to fail leaves the pull request
+# waiting: a step that fails here posts no check.
+name: review
+
+on:
+  workflow_call:
+    inputs:
+      app-client-id:
+        description: Client ID of the bot's GitHub App. Not a secret.
+        required: true
+        type: string
+    # Both are environment secrets of `review` in the calling repository. The caller
+    # still has to pass them by name:
+    # https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows
+    secrets:
+      APP_PRIVATE_KEY:
+        required: true
+      ANTHROPIC_API_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    environment:
+      name: review
+      # Reviews are not deployments. The environment's branch limit still applies:
+      # https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments
+      deployment: false
+    # A cache holds files that other runs wrote, and this job holds the keys:
+    # https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching
+    cache-mode: none
+    # GITHUB_TOKEN serves only the model's tools.
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - name: check out the bot at the commit of this workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: bot
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: bot/go.mod
+          cache: false
+      - name: build the bot
+        working-directory: bot
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/aphelion-pr-bot" .
+      - name: check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: pr
+          # Full history: the diff starts where the branch left main.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check out main from the same history
+        # The full name: a tag called origin/main would win over the short one.
+        run: git -C pr worktree add --detach "$GITHUB_WORKSPACE/main" refs/remotes/origin/main
+      - name: make the App token
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-checks: write
+          permission-pull-requests: write
+      - name: review
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          MAIN_DIR: ${{ github.workspace }}/main
+          PR_DIR: ${{ github.workspace }}/pr
+          APP_CLIENT_ID: ${{ inputs.app-client-id }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: '"$RUNNER_TEMP/aphelion-pr-bot"'

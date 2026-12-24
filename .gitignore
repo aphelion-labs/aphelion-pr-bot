@@ -1,0 +1,4 @@
+# build and test outputs
+/bin/
+/aphelion-pr-bot
+/coverage.out
